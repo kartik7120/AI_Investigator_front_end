@@ -1,11 +1,10 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useBearStore } from '../../store/store'
-import SeatComp, { type Seat, type SeatProps } from './Seat';
+import SeatComp, { type Seat } from './Seat';
 import { Alert, Button, Loader, Text } from '@mantine/core';
 import { CircleAlert } from "lucide-react";
 import { BASE_URL } from '../../contants';
 import React from 'react';
-import { useNavigate } from 'react-router';
 
 /**
  * Problems;
@@ -20,6 +19,24 @@ export interface BookingDraftSeatDto {
     seatNumber: string;
     price: number;
     draftFlightId: number;
+}
+
+export interface ProductDTO {
+    productID: string;
+    quantity: number;
+    ProductType: "flight" | "seat" | "ssr";
+}
+
+export interface CustomerDTO {
+    name: string;
+    email: string;
+    phoneNumber: string;
+}
+
+export interface PaymentCheckoutRequestDTO {
+
+    productDTO: ProductDTO[];
+    customer: CustomerDTO
 }
 
 async function getSeatMap(flightID: number) {
@@ -51,6 +68,25 @@ async function setBookingDraftSeat(
     }
 }
 
+async function getCheckOutSession(idempotentKey: string, paymentDTO: PaymentCheckoutRequestDTO) {
+    const resp = await fetch(`${BASE_URL}/checkoutSessionRequest`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": idempotentKey
+        },
+        body: JSON.stringify({
+            paymentInitiateDTO: paymentDTO
+        })
+    });
+
+    if (!resp.ok) {
+        throw new Error("Unable to create checkout session.");
+    }
+
+    return resp.json();
+}
+
 export default function SeatMap() {
     const flights = useBearStore((store) => store.flights);
 
@@ -60,7 +96,21 @@ export default function SeatMap() {
     const sessionID = useBearStore((store) => store.sessionID)
 
     const passengerCount = useBearStore((store) => store.numberOfPassengers)
-    const navigate = useNavigate();
+    const ssrs = useBearStore((store) => store.SSRs)
+
+    const email = useBearStore((store) => store.ContactDetails.email)
+    const phoneNumber = useBearStore((store) => store.ContactDetails.mobileNumber)
+    const passengerName = useBearStore((store) => store.ContactDetails.contactPerson)
+
+    const {
+        isError: isCheckoutSessionError,
+        error: checkoutSessionError,
+        isPending: isCheckoutSessionLoading,
+        mutate: createCheckoutSession
+    } = useMutation({
+        mutationKey: ["getCheckoutSession", sessionID],
+        mutationFn: (paymentDTO: PaymentCheckoutRequestDTO) => getCheckOutSession(sessionID, paymentDTO)
+    })
 
     const flightId = flights[0]?.id;
 
@@ -159,24 +209,47 @@ export default function SeatMap() {
         }
     };
 
-    const { mutate, isPending, isError: isErrorBookingDraftSeat, error: errorBookingDraftSeat, isSuccess } = useMutation({
+    const {
+        mutate: createBookingDraftSeat,
+        isPending: isBookingDraftSeatPending,
+        isError: isErrorBookingDraftSeat,
+        error: errorBookingDraftSeat
+    } = useMutation({
         mutationFn: () => setBookingDraftSeat(sessionID, seats, flightId),
-        onError(error, variables, onMutateResult, context) {
-            console.log(`error while creating booking draft Seat`)
-        },
-        onSuccess(data, variables, onMutateResult, context) {
-            console.log(`success while creating booking draft Seat`)
-        },
     })
 
     const handleSeatMap = () => {
 
         console.log("Navigate to payment page")
 
-        mutate()
+        const paymentDTO: PaymentCheckoutRequestDTO = {
+            productDTO: [
+                {
+                    productID: flightId.toString(),
+                    quantity: 1,
+                    ProductType: "flight"
+                },
+                ...seats.map((seat) => ({
+                    productID: seat.id.toString(),
+                    quantity: 1,
+                    ProductType: "seat" as const
+                })),
+                ...ssrs.map((ssr) => ({
+                    productID: ssr.id.toString(),
+                    quantity: 1,
+                    ProductType: "ssr" as const
+                }))
+            ],
+            customer: {
+                email: email,
+                name: passengerName,
+                phoneNumber: phoneNumber
+            }
+        }
 
-        if (isSuccess)
-            navigate("/payment")
+        createBookingDraftSeat(undefined, {
+            onSuccess: () => createCheckoutSession(paymentDTO)
+        });
     }
 
     return (
@@ -279,12 +352,29 @@ export default function SeatMap() {
                 )}
             </div>
             <div className="fixed bottom-0 left-0 right-0 border-t bg-white p-4">
-                <div className="flex justify-end">
+                <div className="flex flex-col items-end gap-3">
+                    {(isErrorBookingDraftSeat || isCheckoutSessionError) && (
+                        <Alert
+                            className="w-full"
+                            variant="light"
+                            color="red"
+                            title="Unable to continue"
+                            icon={<CircleAlert size={18} />}
+                        >
+                            {isErrorBookingDraftSeat
+                                ? errorBookingDraftSeat instanceof Error
+                                    ? errorBookingDraftSeat.message
+                                    : "Unable to save your seat selection."
+                                : checkoutSessionError instanceof Error
+                                    ? checkoutSessionError.message
+                                    : "Unable to create a checkout session."}
+                        </Alert>
+                    )}
                     <Button
                         variant="gradient"
                         gradient={{ from: 'blue', to: 'cyan', deg: 90 }}
                         onClick={handleSeatMap}
-                        loading={isPending}
+                        loading={isBookingDraftSeatPending || isCheckoutSessionLoading}
                     >
                         Next
                     </Button>

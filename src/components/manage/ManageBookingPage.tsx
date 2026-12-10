@@ -1,7 +1,26 @@
 import React from 'react';
 import { TextInput, Button, Container, Title, Text, Anchor, Paper, Stack } from '@mantine/core';
+import { useBearStore } from '../../store/store';
+import { useNavigate } from 'react-router';
 
 export function ManageBooking() {
+
+    const setBookingReference = useBearStore((state) => state.setBookingReference);
+
+    const [bookingReference, setBookingReferenceInput] = React.useState('');
+    const [lastName, setLastName] = React.useState('');
+
+    const navigate = useNavigate();
+
+    async function handleBookingReferenceSubmit() {
+
+        // Logic to handle booking reference submission
+
+        setBookingReference(bookingReference);
+
+        navigate("/itinerary")
+    }
+
     return (
         <div className="min-h-screen bg-gray-100 font-sans pb-16">
             {/* Hero Header Section */}
@@ -38,6 +57,8 @@ export function ManageBooking() {
                                 classNames={{
                                     input: 'rounded-none border-gray-400 focus:border-red-600 h-12 text-gray-800 placeholder-gray-500',
                                 }}
+                                value={bookingReference}
+                                onChange={(e) => setBookingReferenceInput(e.target.value)}
                             />
                         </div>
                         <div className="md:col-span-4">
@@ -47,6 +68,8 @@ export function ManageBooking() {
                                 classNames={{
                                     input: 'rounded-none border-gray-400 focus:border-red-600 h-12 text-gray-800 placeholder-gray-500',
                                 }}
+                                value={lastName}
+                                onChange={(e) => setLastName(e.target.value)}
                             />
                         </div>
                         <div className="md:col-span-3">
@@ -55,6 +78,8 @@ export function ManageBooking() {
                                 fullWidth
                                 size="md"
                                 className="bg-[#d71921] hover:bg-[#b51219] text-white rounded-none h-12 font-semibold text-base transition-colors"
+
+                                onClick={handleBookingReferenceSubmit}
                             >
                                 Retrieve Booking
                             </Button>

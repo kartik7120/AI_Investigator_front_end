@@ -7,6 +7,8 @@ export default function SeatMapPage() {
 
     const flights = useBearStore((store) => store.flights)
 
+    // Navigate to the payment page after the user has selected or skipped their seats
+
     return (
         <div className="flex flex-col gap-y-4">
             <NavbarSecond />

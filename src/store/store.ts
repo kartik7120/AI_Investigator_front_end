@@ -1,3 +1,4 @@
+
 import { create } from "zustand";
 import type { ContactDetails, Passenger } from "../components/paxEditPage/PaxDetailsForm";
 import type { Flight } from "../utils/useFulInterfaces";
@@ -16,10 +17,12 @@ export interface BearState {
   departure_date: string;
   passengers: Passenger[];
   ContactDetails: ContactDetails;
-  numberOfPassengers: number
+  numberOfPassengers: number;
   flights: Flight[];
   SSRs: SSRDto[];
   seats: Seat[];
+  idempotentKey: string;
+  bookingReference: string;
 
   setIsUserLoggedIn: (isLoggedIn: boolean) => void;
   setEmail: (email: string) => void;
@@ -37,11 +40,17 @@ export interface BearState {
   addSeat: (seat: Seat) => void;
   removeSeat: (seat: Seat) => void;
   setSessionID: (sessionID: string) => void;
+  setBookingReference: (bookingReference: string) => void;
+  setIdempotentKey: (idempotentKey: string) => void;
+
+  resetStore: () => void;
 }
 
-export const useBearStore = create<BearState>((set, get) => ({
+// Initial state
+const initialState = {
   isUserLoggedIn: false,
   email: "",
+  idempotentKey: "",
   numberOfPassengers: 1,
   destination_sector: "",
   departure_sector: "",
@@ -58,36 +67,31 @@ export const useBearStore = create<BearState>((set, get) => ({
   SSRs: [],
   seats: [],
   sessionID: "",
+  bookingReference: "",
+};
 
-  setSessionID(sessionID: string) {
-    set({
-      sessionID
-    })
-  },
+export const useBearStore = create<BearState>((set, get) => ({
+  ...initialState,
 
-  addSeat(seat: Seat) {
-    const s = get().seats;
+  resetStore: () => set({ ...initialState }),
 
-    set({ seats: [...s, seat] })
-  },
+  setBookingReference: (bookingReference) => set({ bookingReference }),
 
-  removeSeat(seat: Seat) {
-    const s = get().seats;
+  setSessionID: (sessionID) => set({ sessionID }),
 
-    set({
-      seats: s.filter((st) => {
-        if (st.id !== seat.id) {
-          return true
-        }
-      })
-    })
-  },
+  addSeat: (seat) => set((state) => ({
+    seats: [...state.seats, seat]
+  })),
 
-  setFlights: (flights) => set({ flights: flights }),
+  removeSeat: (seat) => set((state) => ({
+    seats: state.seats.filter((st) => st.id !== seat.id)
+  })),
+
+  setFlights: (flights) => set({ flights }),
 
   setIsUserLoggedIn: (isLoggedIn) => set({ isUserLoggedIn: isLoggedIn }),
 
-  setPassengers: (passengers) => set({ passengers: passengers }),
+  setPassengers: (passengers) => set({ passengers }),
 
   setEmail: (email) => set({ email }),
 
@@ -101,29 +105,19 @@ export const useBearStore = create<BearState>((set, get) => ({
 
   setPromoCode: (promoCode) => set({ promo_code: promoCode }),
 
-  setDepartureDate: (departure_date: string) => set({ departure_date }),
+  setDepartureDate: (departure_date) => set({ departure_date }),
 
-  setContactDetails: (contactDetails: ContactDetails) => set({ ContactDetails: contactDetails }),
+  setContactDetails: (contactDetails) => set({ ContactDetails: contactDetails }),
 
-  setNumberOfPassengers(numberOfPassengers) {
-    set({ numberOfPassengers })
-  },
+  setNumberOfPassengers: (numberOfPassengers) => set({ numberOfPassengers }),
 
-  addSSRs(addon) {
-    const currSSRs = get().SSRs;
+  setIdempotentKey: (idempotentKey) => set({ idempotentKey }),
 
-    set({
-      SSRs: [...currSSRs, addon]
-    })
-  },
-  removeSSRs(addon) {
+  addSSRs: (addon) => set((state) => ({
+    SSRs: [...state.SSRs, addon]
+  })),
 
-    const currSSRs = get().SSRs
-
-    set(
-      {
-        SSRs: currSSRs.filter((ssr) => ssr.id !== addon.id)
-      }
-    )
-  }
+  removeSSRs: (addon) => set((state) => ({
+    SSRs: state.SSRs.filter((ssr) => ssr.id !== addon.id)
+  })),
 }));

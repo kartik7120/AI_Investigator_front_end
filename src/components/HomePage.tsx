@@ -8,8 +8,17 @@ import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
 // ‼️ import carousel styles after core package styles
 import '@mantine/carousel/styles.css';
+import { useEffect } from "react";
+import { useBearStore } from "../store/store";
 
 export default function HomePage() {
+
+    const resetState = useBearStore((state) => state.resetStore);
+
+    useEffect(() => {
+        // Set the document title when the component mounts
+        resetState();
+    }, []);
 
     return (
         <div className="relative min-h-screen overflow-hidden bg-gradient-to-b from-sky-50 via-white to-slate-100 text-slate-900 transition-colors dark:from-slate-950 dark:via-slate-900 dark:to-black dark:text-white">
