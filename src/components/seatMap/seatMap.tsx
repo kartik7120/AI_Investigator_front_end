@@ -1,17 +1,17 @@
+
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useBearStore } from '../../store/store'
+import { useBearStore } from '../../store/store';
 import SeatComp, { type Seat } from './Seat';
 import { Alert, Button, Loader, Text } from '@mantine/core';
-import { CircleAlert } from "lucide-react";
+import { CircleAlert } from 'lucide-react';
 import { BASE_URL } from '../../contants';
 import React from 'react';
 
 /**
- * Problems;
- * The seat button color when not selected is not green or teal
- * We should only allow seat selection based on the number of passengers in the booking
- * Add a navbar at the top to navigtate to the home page
- * Only those seats should be visible that are available in that fare type, rest should appear blocked
+ * TODO:
+ * 1. Add a navbar to navigate to the home page.
+ * 2. Restrict seats according to the selected fare type.
+ * 3. Improve available seat styling (green/teal).
  */
 
 export interface BookingDraftSeatDto {
@@ -24,7 +24,7 @@ export interface BookingDraftSeatDto {
 export interface ProductDTO {
     productID: string;
     quantity: number;
-    ProductType: "flight" | "seat" | "ssr";
+    ProductType: 'flight' | 'seat' | 'ssr';
 }
 
 export interface CustomerDTO {
@@ -34,14 +34,16 @@ export interface CustomerDTO {
 }
 
 export interface PaymentCheckoutRequestDTO {
-
     productDTO: ProductDTO[];
-    customer: CustomerDTO
+    customer: CustomerDTO;
 }
 
-async function getSeatMap(flightID: number) {
+async function getSeatMap(flightID: number): Promise<Seat[]> {
+    const resp = await fetch(`${BASE_URL}/getSeatMap/${flightID}`);
 
-    const resp = await fetch(`${BASE_URL}/getSeatMap/${flightID}`)
+    if (!resp.ok) {
+        throw new Error('Unable to fetch seat map.');
+    }
 
     return resp.json();
 }
@@ -50,69 +52,86 @@ async function setBookingDraftSeat(
     sessionID: string,
     seats: Seat[],
     draftFlightId: number
-) {
-    const resp = await fetch(`${BASE_URL}/bookingDraft/${sessionID}/seats`, {
-        method: "POST",
-        body: JSON.stringify({
-            requests: seats.map((seat) => ({
-                seatId: seat.id,
-                seatNumber: seat.seatNumber,
-                price: seat.price,
-                draftFlightId
-            }))
-        })
-    })
+): Promise<void> {
+    const resp = await fetch(
+        `${BASE_URL}/bookingDraft/${sessionID}/seats`,
+        {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                requests: seats.map((seat) => ({
+                    seatId: seat.id,
+                    seatNumber: seat.seatNumber,
+                    price: seat.price,
+                    draftFlightId,
+                })),
+            }),
+        }
+    );
 
-    if (resp.ok === false) {
-        throw new Error("error while creating Booking Draft Seat")
+    if (!resp.ok) {
+        throw new Error('Error while creating Booking Draft Seat.');
     }
 }
 
-async function getCheckOutSession(idempotentKey: string, paymentDTO: PaymentCheckoutRequestDTO) {
+async function getCheckOutSession(
+    idempotentKey: string,
+    paymentDTO: PaymentCheckoutRequestDTO
+) {
     const resp = await fetch(`${BASE_URL}/checkoutSessionRequest`, {
-        method: "POST",
+        method: 'POST',
         headers: {
-            "Content-Type": "application/json",
-            "Idempotency-Key": idempotentKey
+            'Content-Type': 'application/json',
+            'Idempotency-Key': idempotentKey,
         },
         body: JSON.stringify({
-            paymentInitiateDTO: paymentDTO
-        })
+            paymentInitiateDTO: paymentDTO,
+        }),
     });
 
     if (!resp.ok) {
-        throw new Error("Unable to create checkout session.");
+        throw new Error('Unable to create checkout session.');
     }
 
     return resp.json();
 }
 
 export default function SeatMap() {
+
+    // ---------------- ZUSTAND STORE ----------------
+
     const flights = useBearStore((store) => store.flights);
 
     const seats = useBearStore((store) => store.seats);
     const onAddSeat = useBearStore((store) => store.addSeat);
     const onRemoveSeat = useBearStore((store) => store.removeSeat);
-    const sessionID = useBearStore((store) => store.sessionID)
 
-    const passengerCount = useBearStore((store) => store.numberOfPassengers)
-    const ssrs = useBearStore((store) => store.SSRs)
+    const sessionID = useBearStore((store) => store.sessionID);
 
-    const email = useBearStore((store) => store.ContactDetails.email)
-    const phoneNumber = useBearStore((store) => store.ContactDetails.mobileNumber)
-    const passengerName = useBearStore((store) => store.ContactDetails.contactPerson)
+    const passengerCount = useBearStore(
+        (store) => store.numberOfPassengers
+    );
 
-    const {
-        isError: isCheckoutSessionError,
-        error: checkoutSessionError,
-        isPending: isCheckoutSessionLoading,
-        mutate: createCheckoutSession
-    } = useMutation({
-        mutationKey: ["getCheckoutSession", sessionID],
-        mutationFn: (paymentDTO: PaymentCheckoutRequestDTO) => getCheckOutSession(sessionID, paymentDTO)
-    })
+    const ssrs = useBearStore((store) => store.SSRs);
+
+    const email = useBearStore(
+        (store) => store.ContactDetails.email
+    );
+
+    const phoneNumber = useBearStore(
+        (store) => store.ContactDetails.mobileNumber
+    );
+
+    const passengerName = useBearStore(
+        (store) => store.ContactDetails.contactPerson
+    );
 
     const flightId = flights[0]?.id;
+
+
+    // ---------------- REACT QUERY: SEAT MAP ----------------
 
     const {
         data,
@@ -120,17 +139,149 @@ export default function SeatMap() {
         isError,
         isLoading,
     } = useQuery<Seat[]>({
-        queryKey: ["getSeatMap", flightId],
-        queryFn: () => getSeatMap(flightId!),
-        enabled: !!flightId,
+        queryKey: ['getSeatMap', flightId],
+        queryFn: () => {
+            if (flightId == null) {
+                throw new Error('No flight selected.');
+            }
+
+            return getSeatMap(flightId);
+        },
+        enabled: flightId != null,
     });
 
-    console.log(`seat map data = ${data}`)
 
-    /*
-     * No flight selected
-     */
-    if (!flightId) {
+    // ---------------- REACT QUERY: BOOKING DRAFT SEAT ----------------
+
+    const {
+        mutate: createBookingDraftSeat,
+        isPending: isBookingDraftSeatPending,
+        isError: isErrorBookingDraftSeat,
+        error: errorBookingDraftSeat,
+    } = useMutation({
+        mutationKey: ['createBookingDraftSeat', sessionID],
+
+        mutationFn: () => {
+            if (flightId == null) {
+                throw new Error('No flight selected.');
+            }
+
+            return setBookingDraftSeat(
+                sessionID,
+                seats,
+                flightId
+            );
+        },
+    });
+
+
+    // ---------------- REACT QUERY: CHECKOUT SESSION ----------------
+
+    const {
+        isError: isCheckoutSessionError,
+        error: checkoutSessionError,
+        isPending: isCheckoutSessionLoading,
+        mutate: createCheckoutSession,
+    } = useMutation({
+        mutationKey: ['getCheckoutSession', sessionID],
+
+        mutationFn: (paymentDTO: PaymentCheckoutRequestDTO) =>
+            getCheckOutSession(sessionID, paymentDTO),
+    });
+
+
+    // ---------------- SEAT SELECTION ----------------
+
+    const handleSeatSelection = (seat: Seat) => {
+
+        const isSelected = seats.some(
+            (selectedSeat) => selectedSeat.id === seat.id
+        );
+
+        // Always allow deselection, even when passenger limit is reached.
+        if (isSelected) {
+            onRemoveSeat(seat);
+            return;
+        }
+
+        // Prevent selecting more seats than passengers.
+        if (seats.length >= passengerCount) {
+            return;
+        }
+
+        onAddSeat(seat);
+    };
+
+
+    // ---------------- CHECKOUT HANDLER ----------------
+
+    const handleSeatMap = () => {
+
+        if (flightId == null) {
+            return;
+        }
+
+        if (!sessionID) {
+            console.error('Missing booking session ID.');
+            return;
+        }
+
+        console.log('Creating booking draft and checkout session');
+
+        const paymentDTO: PaymentCheckoutRequestDTO = {
+
+            productDTO: [
+                {
+                    productID: flightId.toString(),
+                    quantity: 1,
+                    ProductType: 'flight',
+                },
+
+                ...seats.map((seat) => ({
+                    productID: seat.id.toString(),
+                    quantity: 1,
+                    ProductType: 'seat' as const,
+                })),
+
+                ...ssrs.map((ssr) => ({
+                    productID: ssr.id.toString(),
+                    quantity: 1,
+                    ProductType: 'ssr' as const,
+                })),
+            ],
+
+            customer: {
+                email,
+                name: passengerName,
+                phoneNumber,
+            },
+        };
+
+        // First save selected seats.
+        // Only after successful completion, initiate checkout.
+
+        createBookingDraftSeat(undefined, {
+            onSuccess: () => {
+                console.log('Booking draft seats created successfully');
+
+                createCheckoutSession(paymentDTO);
+            },
+
+            onError: (error) => {
+                console.error(
+                    'Unable to create booking draft seats:',
+                    error
+                );
+            },
+        });
+    };
+
+
+    // ---------------- CONDITIONAL RENDERING ----------------
+
+    // No flight selected
+
+    if (flightId == null) {
         return (
             <div className="flex min-h-64 items-center justify-center">
                 <Text c="dimmed">
@@ -140,9 +291,9 @@ export default function SeatMap() {
         );
     }
 
-    /*
-     * Loading
-     */
+
+    // Loading
+
     if (isLoading) {
         return (
             <div className="flex min-h-64 flex-col items-center justify-center gap-3">
@@ -155,12 +306,12 @@ export default function SeatMap() {
         );
     }
 
-    /*
-     * Error
-     */
-    if (isError) {
 
-        console.log(`error loading seat map = ${error}`)
+    // Error
+
+    if (isError) {
+        console.error('Error loading seat map:', error);
+
         return (
             <div className="mx-auto max-w-xl p-4">
                 <Alert
@@ -171,15 +322,15 @@ export default function SeatMap() {
                 >
                     {error instanceof Error
                         ? error.message
-                        : "Something went wrong while loading the seat map."}
+                        : 'Something went wrong while loading the seat map.'}
                 </Alert>
             </div>
         );
     }
 
-    /*
-     * No seats returned
-     */
+
+    // No seats returned
+
     if (!data || data.length === 0) {
         return (
             <div className="flex min-h-64 items-center justify-center">
@@ -190,71 +341,14 @@ export default function SeatMap() {
         );
     }
 
-    /*
-     * Handle seat selection
-     */
-    const handleSeatSelection = (seat: Seat) => {
-        const isSelected = seats.some(
-            (selectedSeat) => selectedSeat.id === seat.id
-        );
 
-        if (seats.length >= passengerCount) {
-            return;
-        }
-
-        if (isSelected) {
-            onRemoveSeat(seat);
-        } else {
-            onAddSeat(seat);
-        }
-    };
-
-    const {
-        mutate: createBookingDraftSeat,
-        isPending: isBookingDraftSeatPending,
-        isError: isErrorBookingDraftSeat,
-        error: errorBookingDraftSeat
-    } = useMutation({
-        mutationFn: () => setBookingDraftSeat(sessionID, seats, flightId),
-    })
-
-    const handleSeatMap = () => {
-
-        console.log("Navigate to payment page")
-
-        const paymentDTO: PaymentCheckoutRequestDTO = {
-            productDTO: [
-                {
-                    productID: flightId.toString(),
-                    quantity: 1,
-                    ProductType: "flight"
-                },
-                ...seats.map((seat) => ({
-                    productID: seat.id.toString(),
-                    quantity: 1,
-                    ProductType: "seat" as const
-                })),
-                ...ssrs.map((ssr) => ({
-                    productID: ssr.id.toString(),
-                    quantity: 1,
-                    ProductType: "ssr" as const
-                }))
-            ],
-            customer: {
-                email: email,
-                name: passengerName,
-                phoneNumber: phoneNumber
-            }
-        }
-
-        createBookingDraftSeat(undefined, {
-            onSuccess: () => createCheckoutSession(paymentDTO)
-        });
-    }
+    // ---------------- MAIN UI ----------------
 
     return (
         <div className="flex flex-col items-center gap-6">
+
             {/* Header */}
+
             <div className="text-center">
                 <Text fw={600} size="lg">
                     Select your seat
@@ -265,8 +359,11 @@ export default function SeatMap() {
                 </Text>
             </div>
 
+
             {/* Legend */}
+
             <div className="flex items-center gap-6 text-sm">
+
                 <div className="flex items-center gap-2">
                     <div className="h-4 w-4 rounded bg-teal-50 border border-teal-200" />
                     <span>Available</span>
@@ -286,74 +383,114 @@ export default function SeatMap() {
                     <div className="h-4 w-4 rounded bg-red-100" />
                     <span>Blocked</span>
                 </div>
+
             </div>
 
-            {/* Selected seats */}
+
+            {/* Selected Seats */}
+
             <div className="w-full max-w-xl rounded-lg border p-4">
+
                 <div className="flex items-center justify-between">
+
                     <Text fw={600}>
                         Selected seats
                     </Text>
 
                     <Text size="sm" c="dimmed">
-                        {seats.length} selected
+                        {seats.length} / {passengerCount} selected
                     </Text>
+
                 </div>
 
-                {data && data.length > 0 ? (
-                    <div className="mt-3 flex flex-col gap-2">
-                        {Array.from(
-                            { length: Math.max(...data.map((seat) => seat.seatRow)) },
-                            (_, rowIndex) => {
-                                const row = rowIndex + 1;
 
-                                const rowSeats = data
-                                    .filter((seat) => seat.seatRow === row)
-                                    .sort((a, b) => a.seatColumn - b.seatColumn);
+                {/* Seat Map */}
 
-                                return (
-                                    <div
-                                        key={row}
-                                        className="flex items-center justify-center"
-                                    >
-                                        {/* Row number */}
-                                        <div className="w-8 text-center text-sm text-gray-500">
-                                            {row}
-                                        </div>
+                <div className="mt-3 flex flex-col gap-2">
 
-                                        {/* Seats */}
-                                        {rowSeats.map((seat) => (
-                                            <React.Fragment key={seat.id}>
-                                                {seat.seatColumn === 4 && (
-                                                    <div className="w-8" />
-                                                )}
+                    {Array.from(
+                        {
+                            length: Math.max(
+                                ...data.map((seat) => seat.seatRow)
+                            ),
+                        },
+                        (_, rowIndex) => {
 
-                                                <div className="mx-1">
-                                                    <SeatComp
-                                                        seat={seat}
-                                                        selected={seats.some(
-                                                            (selectedSeat) =>
-                                                                selectedSeat.id === seat.id
-                                                        )}
-                                                        onSelect={handleSeatSelection}
-                                                    />
-                                                </div>
-                                            </React.Fragment>
-                                        ))}
-                                    </div>
+                            const row = rowIndex + 1;
+
+                            const rowSeats = data
+                                .filter(
+                                    (seat) => seat.seatRow === row
+                                )
+                                .sort(
+                                    (a, b) =>
+                                        a.seatColumn - b.seatColumn
                                 );
-                            }
-                        )}
-                    </div>
-                ) : (
-                    <Text mt="sm" c="dimmed">
-                        No seats available.
-                    </Text>
-                )}
+
+                            return (
+                                <div
+                                    key={row}
+                                    className="flex items-center justify-center"
+                                >
+
+                                    {/* Row Number */}
+
+                                    <div className="w-8 text-center text-sm text-gray-500">
+                                        {row}
+                                    </div>
+
+
+                                    {/* Seats */}
+
+                                    {rowSeats.map((seat) => (
+
+                                        <React.Fragment key={seat.id}>
+
+                                            {/* Aisle */}
+
+                                            {seat.seatColumn === 4 && (
+                                                <div className="w-8" />
+                                            )}
+
+                                            <div className="mx-1">
+
+                                                <SeatComp
+                                                    seat={seat}
+
+                                                    selected={seats.some(
+                                                        (selectedSeat) =>
+                                                            selectedSeat.id === seat.id
+                                                    )}
+
+                                                    onSelect={handleSeatSelection}
+                                                />
+
+                                            </div>
+
+                                        </React.Fragment>
+
+                                    ))}
+
+                                </div>
+                            );
+                        }
+                    )}
+
+                </div>
+
             </div>
+
+
+            {/* Bottom Checkout Section */}
+
             <div className="fixed bottom-0 left-0 right-0 border-t bg-white p-4">
+
                 <div className="flex flex-col items-end gap-3">
+
+                    {/* Error Messages */}
+
                     {(isErrorBookingDraftSeat || isCheckoutSessionError) && (
+
                         <Alert
                             className="w-full"
                             variant="light"
@@ -361,25 +498,47 @@ export default function SeatMap() {
                             title="Unable to continue"
                             icon={<CircleAlert size={18} />}
                         >
+
                             {isErrorBookingDraftSeat
                                 ? errorBookingDraftSeat instanceof Error
                                     ? errorBookingDraftSeat.message
-                                    : "Unable to save your seat selection."
+                                    : 'Unable to save your seat selection.'
+
                                 : checkoutSessionError instanceof Error
                                     ? checkoutSessionError.message
-                                    : "Unable to create a checkout session."}
+                                    : 'Unable to create a checkout session.'}
+
                         </Alert>
+
                     )}
+
+
+                    {/* Next Button */}
+
                     <Button
                         variant="gradient"
-                        gradient={{ from: 'blue', to: 'cyan', deg: 90 }}
+                        gradient={{
+                            from: 'blue',
+                            to: 'cyan',
+                            deg: 90,
+                        }}
                         onClick={handleSeatMap}
-                        loading={isBookingDraftSeatPending || isCheckoutSessionLoading}
+                        loading={
+                            isBookingDraftSeatPending ||
+                            isCheckoutSessionLoading
+                        }
+                        disabled={
+                            isBookingDraftSeatPending ||
+                            isCheckoutSessionLoading
+                        }
                     >
                         Next
                     </Button>
+
                 </div>
+
             </div>
+
         </div>
     );
 }

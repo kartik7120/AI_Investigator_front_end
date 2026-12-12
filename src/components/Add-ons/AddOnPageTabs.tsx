@@ -1,10 +1,11 @@
+
 import { Button, Tabs } from "@mantine/core";
 import { useBearStore } from "../../store/store";
 import { useEffect, useState } from "react";
 import classes from "./Demo.module.css";
 import { BASE_URL } from "../../contants";
 import { useMutation, useQueries } from "@tanstack/react-query";
-import AddonCard, { type SSR } from "./AddOneCard";
+import AddonCard from "./AddOneCard";
 import type { Flight } from "../../utils/useFulInterfaces";
 import TripSummary from "./TripSummary";
 import { useNavigate } from "react-router";
@@ -35,7 +36,7 @@ async function fetchFlightSSR(
         },
         body: JSON.stringify({
             flightID: flightId,
-            fareType: fareType,
+            fareType,
         }),
     });
 
@@ -51,49 +52,49 @@ async function fetchFlightSSR(
 async function setBookingDraftSSRs(
     sessionID: string,
     SSRs: SSRDto[]
-) {
+): Promise<void> {
+    const resp = await fetch(
+        `${BASE_URL}/bookingDraft/${sessionID}/ssrs`,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(
+                SSRs.map((ssr) => ({
+                    ssrID: ssr.id,
+                    draftFlightId: ssr.flightID,
+                    quantity: ssr.quantity,
+                })),
+            ),
+        }
+    );
 
-    const resp = await fetch(`${BASE_URL}/bookingDraft/${sessionID}/ssrs`, {
-        method: "POST",
-        body: JSON.stringify({
-            requests: SSRs.map((ssr) => ({
-                ssrID: ssr.id,
-                draftFlightId: ssr.flightID,
-                quantity: ssr.quantity
-            }))
-        })
-    })
-
-    if (resp.ok === false) {
-        throw new Error("error setting booking draft SSR")
+    if (!resp.ok) {
+        throw new Error(
+            `Failed to save booking draft SSRs (${resp.status})`
+        );
     }
 }
 
 export default function AddOnPageTabs() {
+    // Zustand store
     const flights = useBearStore((state) => state.flights);
+    const sessionID = useBearStore((state) => state.sessionID);
+    const SSRs = useBearStore((state) => state.SSRs);
 
-    const [rootRef, setRootRef] = useState<HTMLDivElement | null>(null);
+    const addSSRs = useBearStore((state) => state.addSSRs);
+    const removeSSRs = useBearStore((state) => state.removeSSRs);
 
-    const addSSRs = useBearStore((store) => store.addSSRs)
-    const removeSSRs = useBearStore((store) => store.removeSSRs)
-
+    // Navigation
     const navigate = useNavigate();
 
+    // Active flight tab
     const [value, setValue] = useState<string | null>(
-        flights.length > 0 ? `flight-${flights[0].id}` : null
+        flights.length > 0
+            ? `flight-${flights[0].id}`
+            : null
     );
-
-    const [controlsRefs, setControlsRefs] = useState<
-        Record<string, HTMLButtonElement | null>
-    >({});
-
-    const setControlRef =
-        (val: string) => (node: HTMLButtonElement | null) => {
-            setControlsRefs((current) => ({
-                ...current,
-                [val]: node,
-            }));
-        };
 
     // Select first flight when flights are loaded
     useEffect(() => {
@@ -102,9 +103,14 @@ export default function AddOnPageTabs() {
         }
     }, [flights, value]);
 
+    // Fetch SSRs for all flights
     const results = useQueries({
         queries: flights.map((flight) => ({
-            queryKey: ["flightSSR", flight.id, flight.fareType],
+            queryKey: [
+                "flightSSR",
+                flight.id,
+                flight.fareType,
+            ],
             queryFn: () =>
                 fetchFlightSSR(
                     flight.id.toString(),
@@ -114,52 +120,96 @@ export default function AddOnPageTabs() {
         })),
     });
 
-    if (results.some((result) => result.isLoading || result.isFetching)) {
+    // Mutation to save selected SSRs
+    const {
+        isPending,
+        mutate,
+    } = useMutation({
+        mutationFn: () => {
+            if (!sessionID) {
+                throw new Error("Booking session ID is missing");
+            }
+
+            return setBookingDraftSSRs(sessionID, SSRs);
+        },
+
+        onSuccess: () => {
+            console.log(
+                "Successfully created Booking Draft SSRs"
+            );
+
+            navigate("/seatMap");
+        },
+
+        onError: (error) => {
+            console.error(
+                "Error while creating booking draft SSRs:",
+                error
+            );
+        },
+    });
+
+    // Add SSR
+    function handleOnAdd(addon: SSRDto) {
+        addSSRs(addon);
+    }
+
+    // Remove SSR
+    function handleOnRemove(addon: SSRDto) {
+        removeSSRs(addon);
+    }
+
+    // Next button
+    function handleAddonsNextButton() {
+        if (!sessionID) {
+            console.error("Booking session ID is missing");
+            return;
+        }
+
+        mutate();
+    }
+
+    // Loading state
+    if (
+        results.some(
+            (result) => result.isLoading || result.isFetching
+        )
+    ) {
         return (
             <div className="flex justify-center items-center h-full">
-                <p className="text-gray-500">Loading add-ons...</p>
+                <p className="text-gray-500">
+                    Loading add-ons...
+                </p>
             </div>
         );
     }
 
+    // Error state
     if (results.some((result) => result.isError)) {
-        console.log("error occured in the add-ons page")
-    }
+        return (
+            <div className="flex flex-col justify-center items-center h-full">
+                <p className="text-red-500 font-medium">
+                    Failed to load add-ons.
+                </p>
 
-    async function handleOnAdd(addons: SSRDto) {
-        addSSRs(addons)
-    }
-
-    async function handleOnRemove(addons: SSRDto) {
-        removeSSRs(addons)
-    }
-
-    const sessionID = useBearStore((store) => store.sessionID)
-
-    const SSRs = useBearStore((store) => store.SSRs)
-
-    const { isError, error, isPending, isSuccess, mutate } = useMutation({
-        mutationFn: () => setBookingDraftSSRs(sessionID, SSRs),
-        onError(error, variables, onMutateResult, context) {
-            console.log(`error while creating booking draft SSR: ${error}`)
-        },
-        onSuccess(data, variables, onMutateResult, context) {
-            console.log(`success able to creat Booking Draft SSR1`)
-        },
-    })
-
-    function handleAddonsNextButton() {
-
-        // Handle the addtions of the add-ons in the booking draft
-
-        mutate()
-
-        if (isSuccess)
-            navigate("/seatMap")
+                <p className="text-sm text-gray-500 mt-1">
+                    {results
+                        .filter((result) => result.isError)
+                        .map((result) =>
+                            result.error instanceof Error
+                                ? result.error.message
+                                : "Something went wrong"
+                        )
+                        .join(", ")}
+                </p>
+            </div>
+        );
     }
 
     return (
         <div className="w-full h-full flex flex-row items-center justify-between m-4">
+
+            {/* Add-on Tabs */}
             <div className="flex-1 self-start">
                 <Tabs
                     variant="unstyled"
@@ -168,9 +218,8 @@ export default function AddOnPageTabs() {
                     value={value}
                     onChange={setValue}
                 >
-                    {/* Tabs */}
+                    {/* Tab Headers */}
                     <Tabs.List
-                        ref={setRootRef}
                         grow
                         className="relative"
                     >
@@ -181,7 +230,6 @@ export default function AddOnPageTabs() {
                                 <Tabs.Tab
                                     key={flight.id}
                                     value={tabValue}
-                                    ref={setControlRef(tabValue)}
                                     className="flex-1 text-center py-2 border-b-2 border-transparent hover:border-gray-400 focus:outline-none focus:border-gray-400"
                                 >
                                     {flight.departureSector} -{" "}
@@ -191,7 +239,7 @@ export default function AddOnPageTabs() {
                         })}
                     </Tabs.List>
 
-                    {/* Panels */}
+                    {/* Tab Panels */}
                     {flights.map((flight, index) => {
                         const result = results[index];
                         const tabValue = `flight-${flight.id}`;
@@ -202,32 +250,7 @@ export default function AddOnPageTabs() {
                                 value={tabValue}
                                 className="p-4"
                             >
-                                {/* Loading */}
-                                {result.isLoading && (
-                                    <div className="flex justify-center items-center py-10">
-                                        <p className="text-gray-500">
-                                            Loading add-ons...
-                                        </p>
-                                    </div>
-                                )}
-
-                                {/* Error */}
-                                {result.isError && (
-                                    <div className="flex flex-col justify-center items-center py-10">
-                                        <p className="text-red-500 font-medium">
-                                            Failed to load add-ons
-                                        </p>
-
-                                        <p className="text-sm text-gray-500 mt-1">
-                                            {result.error instanceof Error
-                                                ? result.error.message
-                                                : "Something went wrong"}
-                                        </p>
-                                    </div>
-                                )}
-
-                                {/* Success */}
-                                {result.isSuccess && result.data && (
+                                {result?.isSuccess && result.data && (
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         {result.data.map((addon) => (
                                             <AddonCard
@@ -243,8 +266,12 @@ export default function AddOnPageTabs() {
                                                     quantity: addon.quantity,
                                                     type: addon.type,
                                                 }}
-                                                onAdd={() => handleOnAdd(addon)}
-                                                onRemove={() => handleOnRemove(addon)}
+                                                onAdd={() =>
+                                                    handleOnAdd(addon)
+                                                }
+                                                onRemove={() =>
+                                                    handleOnRemove(addon)
+                                                }
                                             />
                                         ))}
                                     </div>
@@ -254,16 +281,27 @@ export default function AddOnPageTabs() {
                     })}
                 </Tabs>
             </div>
+
+            {/* Trip Summary */}
             <div>
-                <TripSummary flightIds={flights.map((flight) => flight.id)} />
+                <TripSummary
+                    flightIds={flights.map((flight) => flight.id)}
+                />
             </div>
+
+            {/* Next Button */}
             <div className="fixed bottom-0 left-0 right-0 border-t bg-white p-4">
                 <div className="flex justify-end">
                     <Button
                         variant="gradient"
-                        gradient={{ from: 'blue', to: 'cyan', deg: 90 }}
+                        gradient={{
+                            from: "blue",
+                            to: "cyan",
+                            deg: 90,
+                        }}
                         onClick={handleAddonsNextButton}
                         loading={isPending}
+                        disabled={isPending}
                     >
                         Next
                     </Button>
