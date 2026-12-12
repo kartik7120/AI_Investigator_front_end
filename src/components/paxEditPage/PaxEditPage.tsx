@@ -1,45 +1,70 @@
+
 import { useEffect } from 'react';
 import { useBearStore } from '../../store/store';
 import PaxDetailsForm from './PaxDetailsForm';
 import TripSummary from '../Add-ons/TripSummary';
 import { useQuery } from '@tanstack/react-query';
 import ErrorModal from '../ErrorModal';
+import { BASE_URL } from '../../contants';
 
 async function getIdempotentKey() {
+    const resp = await fetch(
+        `http://localhost:8081/api/v1/payments/generateIdempotentKey`,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+        }
+    );
 
-    try {
-
-        const resp = await fetch(
-            "https://localhost:8081/getIdempotentKey",
-            {
-                method: "GET",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-            }
+    if (!resp.ok) {
+        throw new Error(
+            `Failed to fetch idempotent key: ${resp.status} ${resp.statusText}`
         );
-
-        return resp.json();
-
-    } catch (error) {
-
-        throw new Error(`Failed to fetch idempotent key: ${error}`);
     }
+
+    return resp.json();
 }
 
 export default function PaxEditPage() {
 
-    const numberOfPassengers = useBearStore((store) => store.numberOfPassengers);
+    const numberOfPassengers = useBearStore(
+        (store) => store.numberOfPassengers
+    );
 
-    const setIdempotentKey = useBearStore((store) => store.setIdempotentKey);
+    const setIdempotentKey = useBearStore(
+        (store) => store.setIdempotentKey
+    );
 
-    const { data, isError, error, isSuccess } = useQuery({
+    const flights = useBearStore(
+        (store) => store.flights
+    );
+
+    const {
+        data,
+        isError,
+        error,
+        isSuccess,
+        isPending
+    } = useQuery({
         queryKey: ["idempotentKey"],
         queryFn: getIdempotentKey,
-    })
+        retry: 2,
+    });
 
-    if (isSuccess) {
-        setIdempotentKey(data.idempotentKey);
+    useEffect(() => {
+        if (isSuccess && data?.idempotentKey) {
+            setIdempotentKey(data.idempotentKey);
+        }
+    }, [isSuccess, data, setIdempotentKey]);
+
+    useEffect(() => {
+        console.log(flights);
+    }, [flights]);
+
+    if (isPending) {
+        return <div>Generating secure payment key...</div>;
     }
 
     if (isError) {
@@ -47,22 +72,19 @@ export default function PaxEditPage() {
         return <ErrorModal />;
     }
 
-    const flights = useBearStore((store) => store.flights)
-
-    useEffect(() => {
-        console.log(flights)
-    }, [flights])
-
     return (
         <div className='flex flex-row justify-between items-center gap-x-5'>
             <div className='flex-1'>
-                <PaxDetailsForm passengerCount={numberOfPassengers} />
+                <PaxDetailsForm
+                    passengerCount={numberOfPassengers}
+                />
             </div>
+
             <div className='m-4'>
-                <TripSummary flightIds={
-                    flights.map((flight) => flight.id)
-                } />
+                <TripSummary
+                    flightIds={flights.map((flight) => flight.id)}
+                />
             </div>
         </div>
-    )
+    );
 }

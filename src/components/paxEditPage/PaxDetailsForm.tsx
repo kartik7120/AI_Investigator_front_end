@@ -17,28 +17,34 @@ import { BASE_URL } from "../../contants";
 import { useMutation } from "@tanstack/react-query";
 
 async function setPassengerBookingDraft(
-    sessionID: string, passengers: Passenger[], contactDetails: ContactDetails
+    sessionID: string,
+    passengers: Passenger[],
+    contactDetails: ContactDetails
 ) {
+    const resp = await fetch(
+        `${BASE_URL}/bookingDraft/${sessionID}/passengers`,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(
+                passengers.map((passenger) => ({
+                    firstName: passenger.firstName,
+                    lastname: passenger.lastName,
+                    email: contactDetails.email,
+                    phoneNumber: contactDetails.mobileNumber,
+                    gender: passenger.title === "Mr" ? "MALE" : "FEMALE"
+                }))
+            )
+        }
+    );
 
-    const resp = await fetch(`${BASE_URL}/bookingDraft/${sessionID}/passengers`, {
-        method: "POST",
-        body: JSON.stringify({
-            requests: [
-                passengers.map((passenger) => (
-                    {
-                        firstName: passenger.firstName,
-                        lastname: passenger.lastName,
-                        email: contactDetails.email,
-                        phoneNumber: contactDetails.mobileNumber,
-                        gender: passenger.title === "Mr" ? "MALE" : "FEMALE"
-                    }
-                ))
-            ]
-        })
-    })
-
-    if (resp.ok === false) {
-        throw new Error("error while creating passenger draft")
+    if (!resp.ok) {
+        const errorMessage = await resp.text();
+        throw new Error(
+            `Error while creating passenger draft: ${errorMessage}`
+        );
     }
 }
 
@@ -240,13 +246,14 @@ export default function PaxDetailsForm({
 
         mutate()
 
+        if (isError) {
+            console.log(`error while creating draft : ${error}`)
+            console.log(error)
+        }
+
         if (isSuccess)
             navigate("/add-ons")
     };
-
-    if (isError) {
-        console.log(error)
-    }
 
     return (
         <div className="flex flex-col">
