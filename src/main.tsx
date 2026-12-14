@@ -19,6 +19,7 @@ import SeatMapPage from './components/seatMap/seatMapPage.tsx';
 import ManageBooking from './components/manage/ManageBookingPage.tsx';
 import ItineraryPage from './components/manage/ItineraryPage.tsx';
 import CheckInInputPage from './components/check-in/checkin_input_page.tsx';
+import Polling from './components/payments/polling.tsx';
 
 export const router = createBrowserRouter([
   {
@@ -70,6 +71,10 @@ export const router = createBrowserRouter([
     element: <div>
       Payment page
     </div>
+  },
+  {
+    path: "/polling",
+    element: <Polling />
   }
 ]);
 

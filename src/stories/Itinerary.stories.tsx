@@ -5,6 +5,7 @@ import ItineraryPage from "../components/manage/itinerary";
 
 import type { Flight } from "../utils/useFulInterfaces";
 import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router";
 
 const mockFlight: Flight = {
     id: 51,
@@ -118,9 +119,11 @@ const meta = {
 
     decorators: [
         (Story) => (
-            <MantineProvider>
-                <Story />
-            </MantineProvider>
+            <MemoryRouter>
+                <MantineProvider>
+                    <Story />
+                </MantineProvider>
+            </MemoryRouter>
         )
     ],
 

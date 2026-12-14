@@ -14,6 +14,8 @@ import React from 'react';
  * 3. Improve available seat styling (green/teal).
  */
 
+type FareType = 'ECONOMY' | 'PREMIUM_ECONOMY' | 'BUSINESS';
+
 export interface BookingDraftSeatDto {
     seatId: number;
     seatNumber: string;
@@ -24,7 +26,8 @@ export interface BookingDraftSeatDto {
 export interface ProductDTO {
     productID: string;
     quantity: number;
-    ProductType: 'flight' | 'seat' | 'ssr';
+    productType: 'FLIGHT' | 'SEAT' | 'SSR';
+    fareType: FareType;
 }
 
 export interface CustomerDTO {
@@ -34,9 +37,19 @@ export interface CustomerDTO {
 }
 
 export interface PaymentCheckoutRequestDTO {
-    productDTO: ProductDTO[];
+    productCart: ProductDTO[];
     customer: CustomerDTO;
 }
+
+export interface CheckoutSessionResponseDTO {
+    sessionId: string;
+    checkoutUrl: string;
+    clientSecret: string;
+    paymentId: string;
+    publishableKey: string;
+}
+
+// ---------------- API FUNCTIONS ----------------
 
 async function getSeatMap(flightID: number): Promise<Seat[]> {
     const resp = await fetch(`${BASE_URL}/getSeatMap/${flightID}`);
@@ -53,6 +66,13 @@ async function setBookingDraftSeat(
     seats: Seat[],
     draftFlightId: number
 ): Promise<void> {
+    const requestBody: BookingDraftSeatDto[] = seats.map((seat) => ({
+        seatId: seat.id,
+        seatNumber: seat.seatNumber,
+        price: seat.price,
+        draftFlightId,
+    }));
+
     const resp = await fetch(
         `${BASE_URL}/bookingDraft/${sessionID}/seats`,
         {
@@ -60,43 +80,53 @@ async function setBookingDraftSeat(
             headers: {
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({
-                requests: seats.map((seat) => ({
-                    seatId: seat.id,
-                    seatNumber: seat.seatNumber,
-                    price: seat.price,
-                    draftFlightId,
-                })),
-            }),
+            body: JSON.stringify(requestBody),
         }
     );
 
     if (!resp.ok) {
-        throw new Error('Error while creating Booking Draft Seat.');
+        const message = await resp.text();
+
+        throw new Error(
+            message || 'Unable to save booking draft seats.'
+        );
     }
 }
 
 async function getCheckOutSession(
     idempotentKey: string,
     paymentDTO: PaymentCheckoutRequestDTO
-) {
-    const resp = await fetch(`${BASE_URL}/checkoutSessionRequest`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Idempotency-Key': idempotentKey,
-        },
-        body: JSON.stringify({
-            paymentInitiateDTO: paymentDTO,
-        }),
-    });
+): Promise<string> {
+    const resp = await fetch(
+        'http://localhost:8081/api/v1/payments/checkoutSessionRequest',
+        {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Idempotency-Key': idempotentKey,
+            },
+            body: JSON.stringify(paymentDTO),
+        }
+    );
 
     if (!resp.ok) {
-        throw new Error('Unable to create checkout session.');
+        const message = await resp.text();
+
+        throw new Error(
+            message || 'Unable to create checkout session.'
+        );
     }
 
-    return resp.json();
+    const data: string = await resp.text();
+
+    if (!data) {
+        throw new Error('Checkout URL was not returned by the server.');
+    }
+
+    return data;
 }
+
+// ---------------- COMPONENT ----------------
 
 export default function SeatMap() {
 
@@ -109,6 +139,7 @@ export default function SeatMap() {
     const onRemoveSeat = useBearStore((store) => store.removeSeat);
 
     const sessionID = useBearStore((store) => store.sessionID);
+    const idempotentKey = useBearStore((store) => store.idempotentKey);
 
     const passengerCount = useBearStore(
         (store) => store.numberOfPassengers
@@ -128,8 +159,8 @@ export default function SeatMap() {
         (store) => store.ContactDetails.contactPerson
     );
 
-    const flightId = flights[0]?.id;
-
+    const flight = flights[0];
+    const flightId = flight?.id;
 
     // ---------------- REACT QUERY: SEAT MAP ----------------
 
@@ -140,6 +171,7 @@ export default function SeatMap() {
         isLoading,
     } = useQuery<Seat[]>({
         queryKey: ['getSeatMap', flightId],
+
         queryFn: () => {
             if (flightId == null) {
                 throw new Error('No flight selected.');
@@ -147,9 +179,9 @@ export default function SeatMap() {
 
             return getSeatMap(flightId);
         },
+
         enabled: flightId != null,
     });
-
 
     // ---------------- REACT QUERY: BOOKING DRAFT SEAT ----------------
 
@@ -174,7 +206,6 @@ export default function SeatMap() {
         },
     });
 
-
     // ---------------- REACT QUERY: CHECKOUT SESSION ----------------
 
     const {
@@ -183,12 +214,17 @@ export default function SeatMap() {
         isPending: isCheckoutSessionLoading,
         mutate: createCheckoutSession,
     } = useMutation({
-        mutationKey: ['getCheckoutSession', sessionID],
+        mutationKey: ['getCheckoutSession', idempotentKey],
 
         mutationFn: (paymentDTO: PaymentCheckoutRequestDTO) =>
-            getCheckOutSession(sessionID, paymentDTO),
-    });
+            getCheckOutSession(idempotentKey, paymentDTO),
 
+        onSuccess: (data) => {
+            // Navigate to DodoPayments hosted checkout.
+            // Do not fetch the checkout URL; it requires browser navigation.
+            window.location.assign(new URL(data, window.location.origin).toString());
+        },
+    });
 
     // ---------------- SEAT SELECTION ----------------
 
@@ -198,7 +234,7 @@ export default function SeatMap() {
             (selectedSeat) => selectedSeat.id === seat.id
         );
 
-        // Always allow deselection, even when passenger limit is reached.
+        // Always allow deselection.
         if (isSelected) {
             onRemoveSeat(seat);
             return;
@@ -212,12 +248,56 @@ export default function SeatMap() {
         onAddSeat(seat);
     };
 
+    // ---------------- PAYMENT REQUEST BUILDER ----------------
+
+    const buildPaymentRequest = (): PaymentCheckoutRequestDTO => {
+
+        if (!flight) {
+            throw new Error('No flight selected.');
+        }
+
+        const fareType = flight.fareType as FareType;
+
+        const productCart: ProductDTO[] = [
+            {
+                productID: flight.id.toString(),
+                quantity: 1,
+                productType: 'FLIGHT',
+                fareType,
+            },
+
+            ...seats.map((seat) => ({
+                productID: seat.id.toString(),
+                quantity: 1,
+                productType: 'SEAT' as const,
+                fareType: 'ECONOMY' as const,
+            })),
+
+            ...ssrs.map((ssr) => ({
+                productID: ssr.id.toString(),
+                quantity: 1,
+                productType: 'SSR' as const,
+                fareType: 'ECONOMY' as const,
+            })),
+        ];
+
+        return {
+            productCart,
+
+            customer: {
+                email,
+                name: passengerName,
+                phoneNumber,
+            },
+        };
+    };
 
     // ---------------- CHECKOUT HANDLER ----------------
 
     const handleSeatMap = () => {
 
         if (flightId == null) {
+            console.error('No flight selected.');
             return;
         }
 
@@ -226,56 +306,43 @@ export default function SeatMap() {
             return;
         }
 
-        console.log('Creating booking draft and checkout session');
+        if (!idempotentKey) {
+            console.error('Missing payment idempotency key.');
+            return;
+        }
 
-        const paymentDTO: PaymentCheckoutRequestDTO = {
+        if (!email || !passengerName || !phoneNumber) {
+            console.error('Customer details are incomplete.');
+            return;
+        }
 
-            productDTO: [
-                {
-                    productID: flightId.toString(),
-                    quantity: 1,
-                    ProductType: 'flight',
-                },
+        let paymentDTO: PaymentCheckoutRequestDTO;
 
-                ...seats.map((seat) => ({
-                    productID: seat.id.toString(),
-                    quantity: 1,
-                    ProductType: 'seat' as const,
-                })),
+        try {
+            paymentDTO = buildPaymentRequest();
+        } catch (error) {
+            console.error('Unable to build payment request:', error);
+            return;
+        }
 
-                ...ssrs.map((ssr) => ({
-                    productID: ssr.id.toString(),
-                    quantity: 1,
-                    ProductType: 'ssr' as const,
-                })),
-            ],
+        console.log('Creating booking draft and checkout session.');
 
-            customer: {
-                email,
-                name: passengerName,
-                phoneNumber,
-            },
-        };
-
-        // First save selected seats.
-        // Only after successful completion, initiate checkout.
-
+        // Save selected seats before initiating payment.
         createBookingDraftSeat(undefined, {
             onSuccess: () => {
-                console.log('Booking draft seats created successfully');
+                console.log('Booking draft seats saved successfully.');
 
                 createCheckoutSession(paymentDTO);
             },
 
             onError: (error) => {
                 console.error(
-                    'Unable to create booking draft seats:',
+                    'Unable to save booking draft seats:',
                     error
                 );
             },
         });
     };
-
 
     // ---------------- CONDITIONAL RENDERING ----------------
 
@@ -291,7 +358,6 @@ export default function SeatMap() {
         );
     }
 
-
     // Loading
 
     if (isLoading) {
@@ -306,12 +372,9 @@ export default function SeatMap() {
         );
     }
 
-
     // Error
 
     if (isError) {
-        console.error('Error loading seat map:', error);
-
         return (
             <div className="mx-auto max-w-xl p-4">
                 <Alert
@@ -328,7 +391,6 @@ export default function SeatMap() {
         );
     }
 
-
     // No seats returned
 
     if (!data || data.length === 0) {
@@ -340,7 +402,6 @@ export default function SeatMap() {
             </div>
         );
     }
-
 
     // ---------------- MAIN UI ----------------
 
@@ -358,7 +419,6 @@ export default function SeatMap() {
                     Choose a seat for your flight
                 </Text>
             </div>
-
 
             {/* Legend */}
 
@@ -386,7 +446,6 @@ export default function SeatMap() {
 
             </div>
 
-
             {/* Selected Seats */}
 
             <div className="w-full max-w-xl rounded-lg border p-4">
@@ -403,7 +462,6 @@ export default function SeatMap() {
 
                 </div>
 
-
                 {/* Seat Map */}
 
                 <div className="mt-3 flex flex-col gap-2">
@@ -411,7 +469,8 @@ export default function SeatMap() {
                     {Array.from(
                         {
                             length: Math.max(
-                                ...data.map((seat) => seat.seatRow)
+                                ...data.map((seat) => seat.seatRow),
+                                0
                             ),
                         },
                         (_, rowIndex) => {
@@ -419,9 +478,7 @@ export default function SeatMap() {
                             const row = rowIndex + 1;
 
                             const rowSeats = data
-                                .filter(
-                                    (seat) => seat.seatRow === row
-                                )
+                                .filter((seat) => seat.seatRow === row)
                                 .sort(
                                     (a, b) =>
                                         a.seatColumn - b.seatColumn
@@ -439,7 +496,6 @@ export default function SeatMap() {
                                         {row}
                                     </div>
 
-
                                     {/* Seats */}
 
                                     {rowSeats.map((seat) => (
@@ -456,12 +512,10 @@ export default function SeatMap() {
 
                                                 <SeatComp
                                                     seat={seat}
-
                                                     selected={seats.some(
                                                         (selectedSeat) =>
                                                             selectedSeat.id === seat.id
                                                     )}
-
                                                     onSelect={handleSeatSelection}
                                                 />
 
@@ -479,7 +533,6 @@ export default function SeatMap() {
                 </div>
 
             </div>
-
 
             {/* Bottom Checkout Section */}
 
@@ -511,7 +564,6 @@ export default function SeatMap() {
                         </Alert>
 
                     )}
-
 
                     {/* Next Button */}
 
