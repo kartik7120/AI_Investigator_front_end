@@ -26,6 +26,17 @@ interface TripSummaryProps {
     flightIds: number[];
 }
 
+interface FareOption {
+    fareType: string;
+    basePrice: number;
+    currentPrice: number;
+}
+
+type FlightFareData = {
+    basePrice?: FareOption[];
+    fareType?: string;
+};
+
 async function getFlightById(flightId: number): Promise<Flight> {
     const resp = await fetch(`${BASE_URL}/getFlight/${flightId}`, {
         method: "GET",
@@ -55,20 +66,57 @@ function formatDateTime(dateTime: string) {
     };
 }
 
+function formatCurrency(amount: number) {
+    return amount.toLocaleString("en-IN", {
+        maximumFractionDigits: 2,
+    });
+}
+
+function getSelectedFare(flight: Flight): FareOption | undefined {
+    const fareData = flight as Flight & FlightFareData;
+
+    const selectedFareType = fareData.fareType ?? "ECONOMY";
+
+    return fareData.basePrice?.find(
+        (fare) => fare.fareType === selectedFareType
+    );
+}
+
+function getBaggageAllowance(flight: Flight) {
+    return flight.baggageAllowance?.find((allowance) => {
+        switch (flight.fareType) {
+            case "ECONOMY":
+                return allowance.fareType === "DOMESTIC_ECONOMY";
+
+            case "PREMIUM_ECONOMY":
+                return allowance.fareType === "DOMESTIC_PREMIUM_ECONOMY";
+
+            case "BUSINESS":
+                return allowance.fareType === "DOMESTIC_BUSINESS";
+
+            default:
+                return false;
+        }
+    });
+}
+
 export default function TripSummary({ flightIds }: TripSummaryProps) {
     const numberOfPassengers = useBearStore(
         (state) => state.numberOfPassengers
+    );
+
+    const passengerCount = Math.max(
+        Number(numberOfPassengers) || 1,
+        1
     );
 
     const results = useQueries({
         queries: flightIds.map((flightId) => ({
             queryKey: ["flight", flightId],
             queryFn: () => getFlightById(flightId),
-            enabled: !!flightId,
+            enabled: flightId > 0,
         })),
     });
-
-    console.log(results)
 
     const isLoading = results.some((result) => result.isLoading);
     const hasError = results.some((result) => result.isError);
@@ -78,27 +126,37 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
         .filter((flight): flight is Flight => flight !== undefined);
 
     /*
-     * Calculate base fare from the current price of every flight.
+     * Calculate fares using the selected fare type.
+     *
+     * basePrice   = Original/base fare
+     * currentPrice = Actual payable flight fare
+     *
+     * Both are multiplied by the passenger count.
      */
+
     const baseFare = fetchedFlights.reduce((total, flight) => {
-        return total + Number(flight.currentPrice ?? 0);
+        const fare = getSelectedFare(flight);
+
+        return total + Number(fare?.basePrice ?? 0) * passengerCount;
     }, 0);
 
-    const baggageFare = 0;
+    // const flightFare = fetchedFlights.reduce((total, flight) => {
+    //     const fare = getSelectedFare(flight);
+
+    //     return total + Number(fare?.currentPrice ?? 0) * passengerCount;
+    // }, 0);
+
+    // These will be calculated when seat and add-on pricing is integrated.
     const seatFare = 0;
     const addonFare = 0;
+    const baggageFare = 0;
 
     const totalFare =
-        baseFare + baggageFare + seatFare + addonFare;
+        seatFare + addonFare + baggageFare + baseFare;
 
     if (isLoading) {
         return (
-            <Card
-                shadow="sm"
-                radius="md"
-                withBorder
-                className="w-full max-w-md bg-white"
-            >
+            <Card shadow="sm" radius="md" withBorder>
                 <Text size="sm" c="dimmed">
                     Loading trip summary...
                 </Text>
@@ -108,12 +166,7 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
 
     if (hasError) {
         return (
-            <Card
-                shadow="sm"
-                radius="md"
-                withBorder
-                className="w-full max-w-md bg-white"
-            >
+            <Card shadow="sm" radius="md" withBorder>
                 <Text size="sm" c="red">
                     Failed to load trip summary.
                 </Text>
@@ -122,12 +175,7 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
     }
 
     return (
-        <Card
-            shadow="sm"
-            radius="md"
-            withBorder
-            className=""
-        >
+        <Card shadow="sm" radius="md" withBorder>
             <Stack gap="md">
 
                 {/* Header */}
@@ -137,10 +185,8 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                     </Text>
 
                     <Text size="sm" c="dimmed">
-                        {numberOfPassengers}{" "}
-                        {numberOfPassengers === 1
-                            ? "Passenger"
-                            : "Passengers"}
+                        {passengerCount}{" "}
+                        {passengerCount === 1 ? "Passenger" : "Passengers"}
                     </Text>
                 </div>
 
@@ -166,43 +212,15 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                                 flight.arrivalTime
                             );
 
-                            /*
-                             * Find baggage allowance corresponding
-                             * to the selected fare.
-                             */
-                            const baggage = flight.baggageAllowance?.find(
-                                (allowance) => {
-                                    if (
-                                        flight.fareType === "ECONOMY"
-                                    ) {
-                                        return (
-                                            allowance.fareType ===
-                                            "DOMESTIC_ECONOMY"
-                                        );
-                                    }
+                            const fare = getSelectedFare(flight);
+                            const baggage = getBaggageAllowance(flight);
 
-                                    if (
-                                        flight.fareType ===
-                                        "PREMIUM_ECONOMY"
-                                    ) {
-                                        return (
-                                            allowance.fareType ===
-                                            "DOMESTIC_PREMIUM_ECONOMY"
-                                        );
-                                    }
-
-                                    if (
-                                        flight.fareType === "BUSINESS"
-                                    ) {
-                                        return (
-                                            allowance.fareType ===
-                                            "DOMESTIC_BUSINESS"
-                                        );
-                                    }
-
-                                    return false;
-                                }
+                            const perPassengerFare = Number(
+                                fare?.currentPrice ?? 0
                             );
+
+                            const totalFlightFare =
+                                perPassengerFare * passengerCount;
 
                             return (
                                 <div
@@ -229,10 +247,7 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                                                     {flight.departureSector}
                                                 </Text>
 
-                                                <Text
-                                                    size="sm"
-                                                    c="dimmed"
-                                                >
+                                                <Text size="sm" c="dimmed">
                                                     →
                                                 </Text>
 
@@ -241,35 +256,22 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                                                 </Text>
                                             </Group>
 
-                                            <Text
-                                                size="xs"
-                                                c="dimmed"
-                                            >
+                                            <Text size="xs" c="dimmed">
                                                 {flight.flightNumber}
                                             </Text>
                                         </Group>
 
                                         {/* Departure / Arrival */}
                                         <div className="grid grid-cols-2 gap-3">
-
                                             <div>
-                                                <Text
-                                                    size="xs"
-                                                    c="dimmed"
-                                                >
+                                                <Text size="xs" c="dimmed">
                                                     Departure
                                                 </Text>
 
-                                                <Group
-                                                    gap={4}
-                                                    mt={2}
-                                                >
+                                                <Group gap={4} mt={2}>
                                                     <Clock size={13} />
 
-                                                    <Text
-                                                        size="xs"
-                                                        fw={500}
-                                                    >
+                                                    <Text size="xs" fw={500}>
                                                         {departure.time}
                                                     </Text>
                                                 </Group>
@@ -284,23 +286,14 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                                             </div>
 
                                             <div>
-                                                <Text
-                                                    size="xs"
-                                                    c="dimmed"
-                                                >
+                                                <Text size="xs" c="dimmed">
                                                     Arrival
                                                 </Text>
 
-                                                <Group
-                                                    gap={4}
-                                                    mt={2}
-                                                >
+                                                <Group gap={4} mt={2}>
                                                     <Clock size={13} />
 
-                                                    <Text
-                                                        size="xs"
-                                                        fw={500}
-                                                    >
+                                                    <Text size="xs" fw={500}>
                                                         {arrival.time}
                                                     </Text>
                                                 </Group>
@@ -313,114 +306,73 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                                                     {arrival.date}
                                                 </Text>
                                             </div>
-
                                         </div>
 
                                         <Divider />
 
-                                        {/* Fare */}
+                                        {/* Fare Type */}
                                         <Group justify="space-between">
-                                            <Text
-                                                size="xs"
-                                                c="dimmed"
-                                            >
+                                            <Text size="xs" c="dimmed">
                                                 Fare
                                             </Text>
 
-                                            <Text
-                                                size="xs"
-                                                fw={600}
-                                            >
-                                                {flight.fareType ??
-                                                    "Economy"}
+                                            <Text size="xs" fw={600}>
+                                                {flight.fareType ?? "ECONOMY"}
                                             </Text>
                                         </Group>
 
                                         {/* Baggage */}
                                         {baggage && (
                                             <Stack gap={5}>
-                                                <Text
-                                                    size="xs"
-                                                    fw={600}
-                                                >
+                                                <Text size="xs" fw={600}>
                                                     Baggage
                                                 </Text>
 
-                                                <Group
-                                                    justify="space-between"
-                                                >
+                                                <Group justify="space-between">
                                                     <Group gap="xs">
                                                         <BriefcaseBusiness
                                                             size={15}
                                                         />
-
                                                         <Text size="xs">
                                                             Cabin
                                                         </Text>
                                                     </Group>
 
-                                                    <Text
-                                                        size="xs"
-                                                        fw={500}
-                                                    >
-                                                        {
-                                                            baggage.cabinBaggageAllowance
-                                                        }{" "}
-                                                        kg
+                                                    <Text size="xs" fw={500}>
+                                                        {baggage.cabinBaggageAllowance} kg
                                                     </Text>
                                                 </Group>
 
-                                                <Group
-                                                    justify="space-between"
-                                                >
+                                                <Group justify="space-between">
                                                     <Group gap="xs">
-                                                        <Luggage
-                                                            size={15}
-                                                        />
-
+                                                        <Luggage size={15} />
                                                         <Text size="xs">
                                                             Check-in
                                                         </Text>
                                                     </Group>
 
-                                                    <Text
-                                                        size="xs"
-                                                        fw={500}
-                                                    >
-                                                        {
-                                                            baggage.checkInBaggageAllowance
-                                                        }{" "}
-                                                        kg
+                                                    <Text size="xs" fw={500}>
+                                                        {baggage.checkInBaggageAllowance} kg
                                                     </Text>
                                                 </Group>
                                             </Stack>
                                         )}
 
-                                        {/* Flight fare */}
-                                        <Group
+                                        {/* Flight Fare */}
+                                        {/* <Group
                                             justify="space-between"
                                             mt={2}
                                         >
-                                            <Text
-                                                size="xs"
-                                                c="dimmed"
-                                            >
+                                            <Text size="xs" c="dimmed">
                                                 Flight fare
+                                                {passengerCount > 1 &&
+                                                    ` (${passengerCount} passengers)`}
                                             </Text>
 
-                                            <Text
-                                                size="sm"
-                                                fw={700}
-                                            >
-                                                ₹
-                                                {Number(
-                                                    flight.currentPrice
-                                                    ?? 0
-                                                ).toLocaleString(
-                                                    "en-IN"
-                                                )}
+                                            <Text size="sm" fw={700}>
+                                                ₹{formatCurrency(totalFlightFare)}
                                             </Text>
-                                        </Group>
+                                        </Group> */}
                                     </Stack>
                                 </div>
                             );
@@ -441,7 +393,7 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                     </Group>
 
                     <Text size="sm" fw={600}>
-                        {numberOfPassengers}
+                        {passengerCount}
                     </Text>
                 </Group>
 
@@ -463,10 +415,19 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                         </Text>
 
                         <Text size="sm">
-                            ₹
-                            {baseFare.toLocaleString("en-IN")}
+                            ₹{formatCurrency(baseFare)}
                         </Text>
                     </Group>
+
+                    {/* <Group justify="space-between">
+                        <Text size="sm" c="dimmed">
+                            Flight fare
+                        </Text>
+
+                        <Text size="sm" fw={600}>
+                            ₹{formatCurrency(flightFare)}
+                        </Text>
+                    </Group> */}
 
                     <Group justify="space-between">
                         <Text size="sm" c="dimmed">
@@ -474,8 +435,7 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                         </Text>
 
                         <Text size="sm">
-                            ₹
-                            {seatFare.toLocaleString("en-IN")}
+                            ₹{formatCurrency(seatFare)}
                         </Text>
                     </Group>
 
@@ -485,19 +445,27 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                         </Text>
 
                         <Text size="sm">
-                            ₹
-                            {addonFare.toLocaleString("en-IN")}
+                            ₹{formatCurrency(addonFare)}
                         </Text>
                     </Group>
+
+                    {baggageFare > 0 && (
+                        <Group justify="space-between">
+                            <Text size="sm" c="dimmed">
+                                Baggage
+                            </Text>
+
+                            <Text size="sm">
+                                ₹{formatCurrency(baggageFare)}
+                            </Text>
+                        </Group>
+                    )}
                 </Stack>
 
                 <Divider />
 
                 {/* Total */}
-                <Group
-                    justify="space-between"
-                    align="center"
-                >
+                <Group justify="space-between" align="center">
                     <Group gap="xs">
                         <ThemeIcon
                             variant="light"
@@ -513,10 +481,7 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
                     </Group>
 
                     <Text fw={800} size="lg">
-                        ₹
-                        {totalFare.toLocaleString(
-                            "en-IN"
-                        )}
+                        ₹{formatCurrency(totalFare)}
                     </Text>
                 </Group>
 
@@ -524,4 +489,3 @@ export default function TripSummary({ flightIds }: TripSummaryProps) {
         </Card>
     );
 }
-

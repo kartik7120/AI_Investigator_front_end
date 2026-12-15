@@ -6,6 +6,7 @@ import { Alert, Button, Loader, Text } from '@mantine/core';
 import { CircleAlert } from 'lucide-react';
 import { BASE_URL } from '../../contants';
 import React from 'react';
+import { useNavigate } from 'react-router';
 
 /**
  * TODO:
@@ -141,6 +142,8 @@ export default function SeatMap() {
     const sessionID = useBearStore((store) => store.sessionID);
     const idempotentKey = useBearStore((store) => store.idempotentKey);
 
+    const navigate = useNavigate();
+
     const passengerCount = useBearStore(
         (store) => store.numberOfPassengers
     );
@@ -222,7 +225,12 @@ export default function SeatMap() {
         onSuccess: (data) => {
             // Navigate to DodoPayments hosted checkout.
             // Do not fetch the checkout URL; it requires browser navigation.
-            window.location.assign(new URL(data, window.location.origin).toString());
+            // window.location.assign(new URL(data, window.location.origin).toString());
+
+            console.log(data);
+
+            // navigate(new URL(data, window.location.origin).toString(), { replace: true });
+            window.location.replace(new URL(data, window.location.origin).toString());
         },
     });
 
